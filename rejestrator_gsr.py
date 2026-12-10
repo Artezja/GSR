@@ -5,10 +5,10 @@ from datetime import datetime
 import serial
 
 # --- KONFIGURACJA ---
-PORT = "COM3"
+PORT = "COM4"      # Port szeregowy, do którego podłączony jest ESP32 
 BAUDRATE = 115200
-RAW_CAL = 2449.0   # Twój punkt bazowy przy otwartym obwodzie
-ALPHA_SCL = 0.01   # Wstępny podgląd SCL na żywo
+RAW_CAL = 2449.0   # Wartość kalibracyjna ADC (dla 10-bitowego przetwornika ADC w ESP32)
+ALPHA_SCL = 0.01   # Stała wygładzania dla SCL (0 < ALPHA_SCL < 1). Im mniejsza wartość, tym wolniejsze wygładzanie.
 
 
 def przelicz_na_przewodnosc(gsr_raw: float, raw_cal: float = RAW_CAL) -> tuple[float, float]:
@@ -50,23 +50,22 @@ def main():
         ])
 
         print(f"Zapis rozpoczęty -> {nazwa_pliku}")
-        print("Sterowanie: [SPACJA] lub [1-9] = znacznik bodźca | [Q] / [Ctrl+C] = koniec\n")
+        print("Sterowanie: [1] (lub [SPACJA]) = kolejny bodziec B1, B2, B3... | [Q] / [Ctrl+C] = koniec\n")
 
         try:
             while True:
                 # Nieblokujący odczyt klawiatury w Windows
                 if msvcrt.kbhit():
                     klawisz = msvcrt.getch()
+                    if klawisz in (b"\x00", b"\xe0"):
+                        msvcrt.getch()  # Ignoruj drugi bajt klawiszy specjalnych (np. strzałek)
+                        continue
                     if klawisz in (b"\x03", b"\x1b", b"q", b"Q"):
                         raise KeyboardInterrupt
-                    elif klawisz == b" ":
-                        oczekujacy_znacznik = 1
+                    elif klawisz in (b"1", b" "):
                         licznik_bodzcow += 1
-                        print(f"\n>>> [BODZIEC #{licznik_bodzcow}] Zapisano znacznik '1' <<<")
-                    elif b"1" <= klawisz <= b"9":
-                        oczekujacy_znacznik = int(klawisz.decode("ascii"))
-                        licznik_bodzcow += 1
-                        print(f"\n>>> [BODZIEC #{licznik_bodzcow}] Zapisano znacznik '{oczekujacy_znacznik}' <<<")
+                        oczekujacy_znacznik = licznik_bodzcow
+                        print(f"\n>>> [BODZIEC B{oczekujacy_znacznik}] Zapisano znacznik '{oczekujacy_znacznik}' <<<")
 
                 linia = ser.readline().decode("utf-8", errors="ignore").strip()
                 if not linia or linia.startswith("czas_ms"):
@@ -117,13 +116,13 @@ def main():
                 if licznik_probek % 10 == 0:
                     plik_csv.flush()
                     print(
-                        f"[{czas_pc}] Raw: {gsr_raw:6.1f} | "
-                        f"G: {przewodnosc_us:6.3f} uS (SCR: {scr_us:+6.3f}) | "
-                        f"Bodźce: {licznik_bodzcow}"
+                        f"[{czas_pc}] G: {przewodnosc_us:6.3f} uS (SCR: {scr_us:+6.3f}) | "
+                        f"T: {temp_c} C, RH: {wilgotnosc}% | "
+                        f"Zapisano: {licznik_bodzcow} (następny: B{licznik_bodzcow + 1})"
                     )
 
         except KeyboardInterrupt:
-            print(f"\nZatrzymano pomiar. Zapisano {licznik_probek} próbek i {licznik_bodzcow} znaczników w: {nazwa_pliku}")
+            print(f"\nZatrzymano pomiar. Zapisano {licznik_probek} próbek i {licznik_bodzcow} znaczników (B1..B{licznik_bodzcow}) w: {nazwa_pliku}")
         finally:
             ser.close()
 
